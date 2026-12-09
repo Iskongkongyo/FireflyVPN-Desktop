@@ -210,6 +210,12 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/release-notes
+          persist-credentials: false
+
       - name: Download completed packages
         uses: actions/download-artifact@v7
         with:
@@ -230,11 +236,20 @@ jobs:
           assets=(release-assets/*)
           (( ${#assets[@]} > 0 )) || { echo 'No release assets were downloaded.' >&2; exit 1; }
 
+          notes_file=".github/release-notes/$TAG_NAME.md"
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release edit "$TAG_NAME" --title '流萤加速器PC端' --notes ''
+            if [[ -f "$notes_file" ]]; then
+              gh release edit "$TAG_NAME" --title '流萤加速器PC端' --notes-file "$notes_file"
+            else
+              gh release edit "$TAG_NAME" --title '流萤加速器PC端'
+            fi
             gh release upload "$TAG_NAME" "${assets[@]}" --clobber
           else
-            gh release create "$TAG_NAME" "${assets[@]}" --title '流萤加速器PC端' --notes ''
+            notes_args=(--notes '')
+            if [[ -f "$notes_file" ]]; then
+              notes_args=(--notes-file "$notes_file")
+            fi
+            gh release create "$TAG_NAME" "${assets[@]}" --verify-tag --title '流萤加速器PC端' "${notes_args[@]}"
           fi
 
           # gh uploads the files correctly, but its asset display-name handling

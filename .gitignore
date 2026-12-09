@@ -97,6 +97,7 @@ guiNDB.db-*
 !README.md
 !WINDOWS-PACKAGING.md
 !UPDATE-NOTES.md
+!/.github/release-notes/*.md
 !/backend/CLIENT-HTML-PREVIEW.md
 !/backend/nodejs/API.md
 !/backend/nodejs/DEPLOY_NODE.md
