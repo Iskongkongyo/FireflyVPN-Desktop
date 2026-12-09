@@ -17,7 +17,7 @@ an old single-instance process from being mistaken for the newly built client
 or a portable `guiConfigs` directory from being removed during testing.
 
 ```powershell
-Set-Location D:\Firefly-Desktop-Push
+# Run the following commands from the repository root.
 
 # Required. Use the real protected API endpoint; do not commit it to source.
 $env:FIREFLY_CLIENT_API_URL = 'https://api.example.com'
@@ -39,13 +39,13 @@ before requesting `installer` or `all` package formats.
 
 ```powershell
 # x64 installer only
-Set-Location D:\Firefly-Desktop-Push
+# Run from the repository root.
 $env:FIREFLY_CLIENT_API_URL = 'https://api.example.com'
 .\scripts\download-cores-windows.ps1 -Architecture x64
 .\package-windows.ps1 -Architecture x64 -PackageFormat installer
 
 # Both architectures, producing portable ZIPs and installers
-Set-Location D:\Firefly-Desktop-Push
+# Run from the repository root.
 $env:FIREFLY_CLIENT_API_URL = 'https://api.example.com'
 .\scripts\download-cores-windows.ps1 -Architecture all
 .\package-windows.ps1 -Architecture all -PackageFormat all

@@ -3,7 +3,7 @@ namespace ServiceLib;
 public class Global
 {
     public const string AppName = FireflyBranding.ProductName;
-    public const int FireflyVersionCode = 2;
+    public const int FireflyVersionCode = 3;
     public static string FireflyClientApiUrl => FireflyBranding.ClientApiUrl;
     public const string GithubUrl = "https://github.com";
     public const string GithubApiUrl = "https://api.github.com/repos";

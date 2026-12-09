@@ -92,12 +92,18 @@ guiNDB.db-*
 !package-windows.ps1
 !scripts/download-cores-windows.ps1
 
-# Keep README files; other Markdown files are local planning/change notes.
+# Keep public documentation and ignore local release notes.
 *.md
 !README.md
 !WINDOWS-PACKAGING.md
 !UPDATE-NOTES.md
-!GITHUB-PUBLISH-CHECKLIST.md
+!/backend/CLIENT-HTML-PREVIEW.md
+!/backend/nodejs/API.md
+!/backend/nodejs/DEPLOY_NODE.md
+!/backend/worker/API.md
+!/Firefly/Firefly.Desktop/Common/FireflyRichText.md
+/GITHUB-PUBLISH-CHECKLIST.md
+/更新日志.txt
 
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt

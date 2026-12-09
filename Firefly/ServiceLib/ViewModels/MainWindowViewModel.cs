@@ -184,7 +184,7 @@ public partial class MainWindowViewModel : MyReactiveObject
             {
                 BlNewUpdate = details.IsNotEmpty();
                 NewUpdateButtonText = details.IsNotEmpty()
-                    ? $"有非流萤加速器的内容更新！{details}"
+                    ? $"有核心可更新(可选)：{details}"
                     : string.Empty;
                 await Task.CompletedTask;
             });

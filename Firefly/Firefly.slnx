@@ -5,10 +5,8 @@
     <File Path="../.github/workflows/build-osx.yml" />
     <File Path="../.github/workflows/build-windows-desktop.yml" />
     <File Path="../.github/workflows/build-windows.yml" />
-    <File Path="../.github/workflows/winget-publish.yml" />
     <File Path="../package-debian.sh" />
     <File Path="../package-osx.sh" />
-    <File Path="../package-release-zip.sh" />
   </Folder>
   <Folder Name="/Solution Files/">
     <File Path="Directory.Build.props" />
@@ -20,5 +18,6 @@
   <Project Path="ServiceLib.UdpTest/ServiceLib.UdpTest.csproj" Id="77930428-4dc4-4130-9031-6b9e714f5d20" />
   <Project Path="ServiceLib/ServiceLib.csproj" />
   <Project Path="Firefly.Desktop/Firefly.Desktop.csproj" />
+  <Project Path="Firefly.Desktop.Tests/Firefly.Desktop.Tests.csproj" />
   <Project Path="Firefly/Firefly.csproj" />
 </Solution>

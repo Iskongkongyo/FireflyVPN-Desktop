@@ -31,9 +31,12 @@
                 Opacity="0.2"
                 IsHitTestVisible="False" />
             <DockPanel>
-            <DockPanel Margin="{StaticResource Margin8}" DockPanel.Dock="Top">
-                <ContentControl x:Name="conTheme" DockPanel.Dock="Right" />
-                <Menu Margin="{StaticResource Margin4}">
+            <Grid
+                Margin="{StaticResource Margin8}"
+                ColumnDefinitions="Auto,*,Auto"
+                DockPanel.Dock="Top">
+                <ContentControl x:Name="conTheme" Grid.Column="2" />
+                <Menu Grid.Column="0" Margin="{StaticResource Margin4}">
                     <MenuItem Header="{x:Static resx:ResUI.menuServers}">
                         <MenuItem
                             x:Name="menuAddServerViaClipboard"
@@ -116,12 +119,30 @@
 
                 <Button
                     x:Name="btnNewUpdate"
+                    Grid.Column="1"
+                    MinWidth="0"
                     Margin="{StaticResource MarginLr8}"
-                    MaxWidth="500"
                     HorizontalAlignment="Left"
-                    Content="{Binding NewUpdateButtonText}"
-                    IsVisible="False" />
-            </DockPanel>
+                    HorizontalContentAlignment="Stretch"
+                    VerticalAlignment="Center"
+                    ClipToBounds="True"
+                    IsVisible="False">
+                    <Button.Content>
+                        <TextBlock
+                            Text="{Binding NewUpdateButtonText}"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="NoWrap" />
+                    </Button.Content>
+                    <ToolTip.Tip>
+                        <StackPanel MaxWidth="640" Spacing="8">
+                            <TextBlock
+                                Text="更新核心可能会使得部分节点无法正常使用。所以非必要情况下不建议更新核心！"
+                                TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding NewUpdateButtonText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </ToolTip.Tip>
+                </Button>
+            </Grid>
 
             <ContentControl x:Name="contentStatusBarView" DockPanel.Dock="Bottom" />
 

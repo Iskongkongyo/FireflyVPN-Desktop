@@ -26,12 +26,12 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
     [
         new("先看订阅分组", "顶部写着“所有”的这一行，是节点所在的订阅分组。点不同分组，就能查看它们各自的节点。", NewUserGuideTarget.SubscriptionGroups),
         new("这里是节点列表", "下面的表格就是节点区域。地址、端口、协议和延迟等信息都在这里看。", NewUserGuideTarget.Nodes),
-        new("选择要用的节点", "已为你选中第一条节点。请在该节点上右键，然后选择“设为活动”（就是选中节点），即可开始使用或切换它。", NewUserGuideTarget.Nodes),
-        new("系统代理怎么选", "这里决定系统流量怎么走：清除系统代理=关闭代理；自动配置=让系统走当前节点；不改变=不碰系统设置；PAC=按规则分流。", NewUserGuideTarget.SystemProxy),
-        new("选择分流规则", "常用 V4-绕过大陆：国内直连、国外走代理；V4-黑名单：只让需要代理的网站走节点；V4-全局：所有流量都走节点。", NewUserGuideTarget.Routing),
-        new("需要全局接管时", "打开“启用 TUN”后，更多不支持系统代理的软件也能走节点。首次开启可能需要管理员权限。", NewUserGuideTarget.EnableTun),
+        new("选择要用的节点", "在想要使用的节点上右键，然后在弹出的列表里选择“设为活动”（就是选中节点）。", NewUserGuideTarget.Nodes),
+        new("系统代理怎么选", "这里决定支持系统代理的软件怎么连接：清除系统代理=取消系统代理设置；自动配置=让这些软件走当前节点；不改变=不碰系统设置；PAC=按规则分流。默认选择自动配置系统代理就行。", NewUserGuideTarget.SystemProxy),
+        new("选择分流规则", "常用 V4-绕过大陆：国内直连、国外走代理；V4-黑名单：只让需要代理的网站走节点；V4-全局：进入代理的流量都走节点。默认选择V4-绕过大陆。", NewUserGuideTarget.Routing),
+        new("需要全局接管时", "打开“启用 TUN”后，更多不支持系统代理的软件也能走节点。首次开启可能需要管理员权限。启用 Tun 时记得关闭系统代理（即选择清除系统代理）。", NewUserGuideTarget.EnableTun),
         new("快速测真实延迟", "点闪电图标，可以一键测试所有节点的真实连接延迟，方便先挑响应快的节点。", NewUserGuideTarget.RealDelay),
-        new("测延迟和速度", "点油表图标，可以一键多线程测试延迟和速度。测试会消耗一点流量，建议按需使用。", NewUserGuideTarget.MixedTest),
+        new("需要测延迟和速度", "点油表图标，可以一键多线程测试延迟和速度。测试会消耗一些流量，建议按需使用。", NewUserGuideTarget.MixedTest),
     ];
 
     private static Config _config;
@@ -79,9 +79,6 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         btnNewUserGuidePrevious.Click += (_, _) => MoveNewUserGuide(-1);
         btnNewUserGuideNext.Click += (_, _) => MoveNewUserGuide(1);
         btnNewUserGuideSkip.Click += async (_, _) => await FinishNewUserGuideAsync();
-        btnNewUserGuidePrevious.PointerEntered += (_, _) => CloseNewUserGuideExamples();
-        btnNewUserGuideNext.PointerEntered += (_, _) => CloseNewUserGuideExamples();
-        btnNewUserGuideSkip.PointerEntered += (_, _) => CloseNewUserGuideExamples();
         btnStartupSplashSkip.Click += (_, _) => CloseStartupSplash();
         SizeChanged += (_, _) => UpdateNewUserGuideStep();
         Opened += (_, _) =>
@@ -421,7 +418,7 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
                 MaxHeight = 320,
                 HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-                Content = FireflyRichText.Create(notification.Changelog),
+                Content = FireflyRichText.Create(notification.Changelog, GetRichTextBaseUri()),
             });
         }
 
@@ -501,7 +498,7 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
                 MaxHeight = 360,
                 HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-                Content = FireflyRichText.Create(notification.Changelog),
+                Content = FireflyRichText.Create(notification.Changelog, GetRichTextBaseUri(), width: 440),
             });
         }
 
@@ -577,6 +574,14 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         }
     }
 
+    private static Uri? GetRichTextBaseUri()
+    {
+        var endpoint = _config.ConstItem.FireflyApiUrl.TrimEx();
+        if (endpoint.IsNullOrEmpty()) endpoint = Global.FireflyClientApiUrl;
+        return Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+            ? uri : null;
+    }
+
     private void DelegateFireflyNoticeNotification(FireflyNoticeNotification notification)
     {
         if (_fireflyNoticeNotificationContent is not null)
@@ -596,7 +601,7 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
             MaxHeight = 320,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = FireflyRichText.Create(notification.Content),
+            Content = FireflyRichText.Create(notification.Content, GetRichTextBaseUri()),
         });
 
         var knowButton = new Button

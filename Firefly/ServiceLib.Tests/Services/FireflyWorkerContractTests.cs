@@ -227,6 +227,60 @@ public class FireflyWorkerContractTests
         settings.FireflyUnreadSubscriptionIds.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"pcAppUpdate\": null,")]
+    [InlineData("\"pcAppUpdate\": {\"versionCode\":0,\"downloadUrl\":\"https://downloads.example/firefly.exe\"},")]
+    [InlineData("\"pcAppUpdate\": {\"versionCode\":2147483647,\"downloadUrl\":\"http://downloads.example/firefly.exe\"},")]
+    public void DesktopUpdate_ShouldIgnoreMobileReleasesWithoutAnEligiblePcUpdate(string pcUpdateJson)
+    {
+        var json = $$"""
+        {
+          {{pcUpdateJson}}
+          "appUpdate": {
+            "versionCode":2147483647,
+            "versionName":"mobile-next",
+            "downloadUrl":"https://downloads.example/firefly.apk",
+            "force":true
+          }
+        }
+        """;
+        var bootstrap = JsonUtils.Deserialize<FireflyBootstrap>(json)!;
+
+        FireflyWorkerService.SelectDesktopUpdate(bootstrap).Should().BeNull();
+        bootstrap.AppUpdate!.DownloadUrl.Should().Be("https://downloads.example/firefly.apk");
+    }
+
+    [Fact]
+    public void DesktopUpdate_ShouldUseOnlyThePcReleaseWhenBothPlatformsHaveUpdates()
+    {
+        var bootstrap = new FireflyBootstrap
+        {
+            PcAppUpdate = new FireflyAppUpdate
+            {
+                VersionCode = Global.FireflyVersionCode + 1,
+                VersionName = "pc-next",
+                DownloadUrl = "https://downloads.example/firefly.exe",
+                Changelog = "PC release",
+                Force = false,
+            },
+            AppUpdate = new FireflyAppUpdate
+            {
+                VersionCode = Global.FireflyVersionCode + 2,
+                VersionName = "mobile-next",
+                DownloadUrl = "https://downloads.example/firefly.apk",
+                Changelog = "Mobile release",
+                Force = true,
+            },
+        };
+
+        var update = FireflyWorkerService.SelectDesktopUpdate(bootstrap);
+
+        update.Should().BeSameAs(bootstrap.PcAppUpdate);
+        update!.Force.Should().BeFalse();
+        update.DownloadUrl.Should().Be("https://downloads.example/firefly.exe");
+    }
+
     [Fact]
     public void DesktopUpdate_ShouldRequireANewerVersionAndHttpsDownload()
     {

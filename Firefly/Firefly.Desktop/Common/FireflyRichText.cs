@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Text.RegularExpressions;
+using Avalonia.Controls.Documents;
 
 namespace v2rayN.Desktop.Common;
 
@@ -13,6 +14,9 @@ internal static class FireflyRichText
 {
     private const int MaxImageBytes = 5 * 1024 * 1024;
     private const int MaxDecodedImageWidth = 600;
+    private const double DefaultFontSize = 14;
+    private const double MinFontSize = 10;
+    private const double MaxFontSize = 32;
     private static readonly HttpClient ImageClient = new()
     {
         Timeout = TimeSpan.FromSeconds(10),
@@ -23,23 +27,19 @@ internal static class FireflyRichText
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
     private static readonly Regex TokenRegex = new(
-        @"<!--.*?-->|<[^>]*>|[^<]+",
+        """<!--.*?-->|<(?:"[^"]*"|'[^']*'|[^'"<>])*>|[^<]+|<""",
         RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
     private static readonly Regex TagRegex = new(
-        @"^<\s*(/?)\s*([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>",
+        @"^<\s*(/?)\s*([a-zA-Z][a-zA-Z0-9]*)\b(.*)>$",
         RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
-    private static readonly Regex HrefRegex = new(
-        """\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+    private static readonly Regex AttributeRegex = new(
+        """(?:^|\s)(?<name>[a-z_:][a-z0-9_.:-]*)\s*=\s*(?:"(?<value>[^"]*)"|'(?<value>[^']*)'|(?<value>[^\s"'=<>`]+))""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static readonly Regex SrcRegex = new(
-        """\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private static readonly Regex AltRegex = new(
-        """\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+    private static readonly Regex LengthRegex = new(
+        @"^([+]?(?:\d+(?:\.\d*)?|\.\d+))(px|pt|em|rem|%)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex DataImageRegex = new(
@@ -51,7 +51,7 @@ internal static class FireflyRichText
         RegexOptions.CultureInvariant);
 
     private readonly record struct TextStyle(
-        bool Bold = false,
+        FontWeight Weight = FontWeight.Normal,
         bool Italic = false,
         bool Underline = false,
         bool Strikethrough = false,
@@ -59,61 +59,90 @@ internal static class FireflyRichText
         bool Preformatted = false,
         bool Marked = false,
         double FontSize = 0,
+        IBrush? Foreground = null,
         string? Link = null);
 
-    private sealed class RichFlow
+    private sealed class RichFlow(double width)
     {
-        private WrapPanel? _currentLine;
+        private TextBlock? _currentLine;
+
+        public double Width { get; } = width;
+        public bool AtLineStart { get; private set; } = true;
 
         public StackPanel Root { get; } = new()
         {
-            Width = 310,
+            MaxWidth = width,
             Spacing = 4,
         };
+
+        public void AddRun(Run run)
+        {
+            _currentLine ??= CreateLine();
+            _currentLine.Inlines!.Add(run);
+            AtLineStart = false;
+        }
 
         public void AddInline(Control control)
         {
             _currentLine ??= CreateLine();
-            _currentLine.Children.Add(control);
+            _currentLine.Inlines!.Add(new InlineUIContainer(control));
+            AtLineStart = false;
         }
 
         public void AddBlock(Control control)
         {
-            _currentLine = null;
+            NewLine();
             Root.Children.Add(control);
         }
 
         public void NewLine()
         {
             _currentLine = null;
+            AtLineStart = true;
         }
 
-        private WrapPanel CreateLine()
+        private TextBlock CreateLine()
         {
-            var line = new WrapPanel
+            var line = new TextBlock
             {
-                Width = 310,
-                Orientation = Avalonia.Layout.Orientation.Horizontal,
+                MaxWidth = Width,
+                TextWrapping = TextWrapping.Wrap,
+                Inlines = new InlineCollection(),
             };
             Root.Children.Add(line);
             return line;
         }
     }
 
-    public static Control Create(string? html)
+    private sealed class ListState(RichFlow flow, bool ordered, long next)
     {
-        var flow = new RichFlow();
-        Render(flow, html ?? string.Empty);
+        public RichFlow Flow { get; } = flow;
+        public bool Ordered { get; } = ordered;
+        public long Next { get; set; } = next;
+        public bool InItem { get; set; }
+    }
+
+    private sealed record Frame(
+        string Tag,
+        TextStyle PreviousStyle,
+        RichFlow PreviousFlow,
+        ListState? List = null,
+        ListState? ItemOwner = null);
+
+    public static Control Create(string? html, Uri? baseUri = null, double width = 310)
+    {
+        var flow = new RichFlow(width);
+        flow.Root.Width = width;
+        Render(flow, html ?? string.Empty, baseUri);
         return flow.Root;
     }
 
-    private static void Render(RichFlow flow, string html)
+    private static void Render(RichFlow flow, string html, Uri? baseUri)
     {
         html = UnsafeBlockRegex.Replace(html, string.Empty);
-        var frames = new Stack<(string Tag, TextStyle Previous)>();
-        var lists = new List<(bool Ordered, int Next)>();
-        var style = new TextStyle();
-        var atLineStart = true;
+        var frames = new Stack<Frame>();
+        var lists = new Stack<ListState>();
+        var style = new TextStyle(Weight: FontWeight.Normal);
 
         foreach (Match tokenMatch in TokenRegex.Matches(html))
         {
@@ -124,7 +153,7 @@ internal static class FireflyRichText
                 if (!style.Preformatted)
                 {
                     text = WhitespaceRegex.Replace(text, " ");
-                    if (atLineStart)
+                    if (flow.AtLineStart)
                     {
                         text = text.TrimStart();
                     }
@@ -133,7 +162,6 @@ internal static class FireflyRichText
                 if (text.Length > 0)
                 {
                     AddText(flow, text, style);
-                    atLineStart = text.EndsWith('\n');
                 }
                 continue;
             }
@@ -158,33 +186,23 @@ internal static class FireflyRichText
 
             if (closing)
             {
-                CloseTag(tag, frames, lists, ref style, flow, ref atLineStart);
+                CloseTag(tag, frames, lists, ref style, ref flow);
                 continue;
             }
 
             if (tag is "br")
             {
-                AddLineBreak(flow, ref atLineStart);
+                flow.NewLine();
                 continue;
             }
             if (tag is "hr")
             {
-                AddLineBreak(flow, ref atLineStart);
-                AddText(flow, "────────────", style);
-                atLineStart = false;
-                AddLineBreak(flow, ref atLineStart);
+                flow.AddBlock(CreateSeparator());
                 continue;
             }
             if (tag == "img")
             {
-                var image = CreateImage(attributes, style.Link);
-                if (image is not null)
-                {
-                    AddLineBreak(flow, ref atLineStart);
-                    flow.AddBlock(image);
-                    atLineStart = false;
-                    AddLineBreak(flow, ref atLineStart);
-                }
+                flow.AddBlock(CreateImage(attributes, style.Link, baseUri, flow.Width));
                 continue;
             }
             if (tag is "source" or "video" or "audio")
@@ -192,93 +210,122 @@ internal static class FireflyRichText
                 continue;
             }
 
-            if (IsBlock(tag))
+            if (tag == "li" && lists.TryPeek(out var activeList) && activeList.InItem)
             {
-                AddLineBreak(flow, ref atLineStart);
+                // HTML permits </li> to be omitted before the next list item.
+                CloseTag("li", frames, lists, ref style, ref flow);
             }
 
+            var frame = new Frame(tag, style, flow);
             if (tag is "ul" or "ol")
             {
-                lists.Add((tag == "ol", 1));
+                var listFlow = new RichFlow(flow.Width);
+                listFlow.Root.Spacing = 3;
+                flow.AddBlock(listFlow.Root);
+                var start = int.TryParse(GetAttribute("start", attributes), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out var number) ? number : 1;
+                var list = new ListState(listFlow, tag == "ol", start);
+                lists.Push(list);
+                frame = frame with { List = list };
+                flow = listFlow;
             }
             else if (tag == "li")
             {
-                AddLineBreak(flow, ref atLineStart);
-                var prefix = "• ";
-                if (lists.Count > 0 && lists[^1].Ordered)
+                if (lists.TryPeek(out var list))
                 {
-                    var list = lists[^1];
-                    prefix = $"{list.Next}. ";
-                    lists[^1] = (true, list.Next + 1);
+                    if (int.TryParse(GetAttribute("value", attributes), NumberStyles.Integer,
+                            CultureInfo.InvariantCulture, out var value))
+                    {
+                        list.Next = value;
+                    }
+                    var marker = list.Ordered ? $"{list.Next++}." : "•";
+                    var itemFlow = new RichFlow(Math.Max(0, list.Flow.Width - 26));
+                    var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+                    var label = new TextBlock
+                    {
+                        MinWidth = 20,
+                        Margin = new Thickness(0, 0, 6, 0),
+                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                        Inlines = new InlineCollection { CreateRun(marker, style with { Link = null }) },
+                    };
+                    row.Children.Add(label);
+                    Grid.SetColumn(itemFlow.Root, 1);
+                    row.Children.Add(itemFlow.Root);
+                    list.Flow.AddBlock(row);
+                    list.InItem = true;
+                    frame = frame with { PreviousFlow = list.Flow, ItemOwner = list };
+                    flow = itemFlow;
                 }
-                AddText(flow, prefix, style with { Bold = true });
-                atLineStart = false;
+                else
+                {
+                    flow.NewLine();
+                    AddText(flow, "• ", style);
+                }
             }
-            else if (tag == "blockquote")
+            else if (IsBlock(tag))
             {
-                AddText(flow, "❯ ", style with { Bold = true });
-                atLineStart = false;
+                flow.NewLine();
+                if (tag == "blockquote")
+                {
+                    AddText(flow, "❯ ", style with { Weight = FontWeight.Bold });
+                }
             }
 
-            frames.Push((tag, style));
-            style = ApplyTag(style, tag, attributes);
+            frames.Push(frame);
+            style = ApplyTag(style, tag, attributes, baseUri);
 
             if (selfClosing)
             {
-                CloseTag(tag, frames, lists, ref style, flow, ref atLineStart);
+                CloseTag(tag, frames, lists, ref style, ref flow);
             }
         }
     }
 
-    private static TextStyle ApplyTag(TextStyle style, string tag, string attributes)
+    private static TextStyle ApplyTag(TextStyle style, string tag, string attributes, Uri? baseUri)
     {
-        return tag switch
+        style = tag switch
         {
-            "b" or "strong" => style with { Bold = true },
+            "b" or "strong" => style with { Weight = FontWeight.Bold },
             "i" or "em" => style with { Italic = true },
             "u" or "ins" => style with { Underline = true },
             "s" or "strike" or "del" => style with { Strikethrough = true },
             "code" or "kbd" => style with { Code = true },
             "pre" => style with { Code = true, Preformatted = true },
             "mark" => style with { Marked = true },
-            "h1" => style with { Bold = true, FontSize = 22 },
-            "h2" => style with { Bold = true, FontSize = 20 },
-            "h3" => style with { Bold = true, FontSize = 18 },
-            "h4" or "h5" or "h6" => style with { Bold = true, FontSize = 16 },
-            "a" => style with { Underline = true, Link = GetSafeLink(attributes) },
+            "h1" => style with { Weight = FontWeight.Bold, FontSize = 22 },
+            "h2" => style with { Weight = FontWeight.Bold, FontSize = 20 },
+            "h3" => style with { Weight = FontWeight.Bold, FontSize = 18 },
+            "h4" or "h5" or "h6" => style with { Weight = FontWeight.Bold, FontSize = 16 },
+            "a" => style with { Underline = true, Link = GetSafeLink(attributes, baseUri) },
             _ => style,
         };
+        return ApplyStyles(style, GetStyles(attributes));
     }
 
     private static void CloseTag(
         string tag,
-        Stack<(string Tag, TextStyle Previous)> frames,
-        List<(bool Ordered, int Next)> lists,
+        Stack<Frame> frames,
+        Stack<ListState> lists,
         ref TextStyle style,
-        RichFlow flow,
-        ref bool atLineStart)
+        ref RichFlow flow)
     {
+        // An unmatched closing tag must not discard the active style/list stack.
+        if (!frames.Any(frame => frame.Tag == tag)) return;
         while (frames.Count > 0)
         {
             var frame = frames.Pop();
-            style = frame.Previous;
-            if (frame.Tag == tag)
+            if (frame.List is not null)
             {
-                break;
+                lists.Pop();
             }
-        }
-
-        if (tag is "ul" or "ol")
-        {
-            if (lists.Count > 0)
+            if (frame.ItemOwner is not null)
             {
-                lists.RemoveAt(lists.Count - 1);
+                frame.ItemOwner.InItem = false;
             }
-            AddLineBreak(flow, ref atLineStart);
-        }
-        else if (IsBlock(tag) || tag == "li")
-        {
-            AddLineBreak(flow, ref atLineStart);
+            style = frame.PreviousStyle;
+            flow = frame.PreviousFlow;
+            if (IsBlock(frame.Tag) || frame.Tag is "ul" or "ol" or "li") flow.NewLine();
+            if (frame.Tag == tag) break;
         }
     }
 
@@ -289,15 +336,15 @@ internal static class FireflyRichText
             var uri = style.Link;
             var label = new TextBlock
             {
-                Text = text,
-                FontStyle = style.Italic ? FontStyle.Italic : FontStyle.Normal,
-                FontWeight = style.Bold ? FontWeight.Bold : FontWeight.Normal,
-                Foreground = Brushes.DodgerBlue,
-                TextDecorations = TextDecorations.Underline,
+                MaxWidth = flow.Width,
+                TextWrapping = TextWrapping.Wrap,
+                Inlines = new InlineCollection { CreateRun(text, style) },
             };
             var button = new Button
             {
+                MinWidth = 0,
                 MinHeight = 0,
+                MaxWidth = flow.Width,
                 Padding = new Thickness(0),
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
@@ -309,13 +356,15 @@ internal static class FireflyRichText
             return;
         }
 
-        var run = new TextBlock
+        flow.AddRun(CreateRun(text, style));
+    }
+
+    private static Run CreateRun(string text, TextStyle style)
+    {
+        var run = new Run(text)
         {
-            MaxWidth = 310,
-            Text = text,
             FontStyle = style.Italic ? FontStyle.Italic : FontStyle.Normal,
-            FontWeight = style.Bold ? FontWeight.Bold : FontWeight.Normal,
-            TextWrapping = TextWrapping.Wrap,
+            FontWeight = style.Weight,
         };
         if (style.FontSize > 0)
         {
@@ -326,29 +375,44 @@ internal static class FireflyRichText
             run.FontFamily = new FontFamily("Consolas");
             run.Background = new SolidColorBrush(Color.FromArgb(32, 100, 116, 139));
         }
+        if (style.Foreground is not null) run.Foreground = style.Foreground;
+        else if (style.Link is not null) run.Foreground = Brushes.DodgerBlue;
         if (style.Marked)
         {
-            run.Background = new SolidColorBrush(Color.FromArgb(96, 250, 204, 21));
+            void UpdateHighlight()
+            {
+                var dark = run.ActualThemeVariant == ThemeVariant.Dark;
+                run.Background = new SolidColorBrush(Color.Parse(dark ? "#665214" : "#FFF0A3"));
+                if (style.Foreground is null)
+                    run.Foreground = new SolidColorBrush(Color.Parse(dark ? "#FFF2B3" : "#5C4400"));
+            }
+            UpdateHighlight();
+            run.ActualThemeVariantChanged += (_, _) => UpdateHighlight();
         }
+        var decorations = new TextDecorationCollection();
         if (style.Strikethrough)
         {
-            run.TextDecorations = TextDecorations.Strikethrough;
+            foreach (var decoration in TextDecorations.Strikethrough) decorations.Add(decoration);
         }
-        else if (style.Underline)
+        if (style.Underline)
         {
-            run.TextDecorations = TextDecorations.Underline;
+            foreach (var decoration in TextDecorations.Underline) decorations.Add(decoration);
         }
-        flow.AddInline(run);
+        run.TextDecorations = decorations;
+        return run;
     }
 
-    private static void AddLineBreak(RichFlow flow, ref bool atLineStart)
+    private static Border CreateSeparator()
     {
-        if (atLineStart)
+        var separator = new Border { Height = 1, Margin = new Thickness(0, 3) };
+        void UpdateBrush()
         {
-            return;
+            separator.Background = new SolidColorBrush(Color.Parse(
+                separator.ActualThemeVariant == ThemeVariant.Dark ? "#59616D" : "#D1D5DB"));
         }
-        flow.NewLine();
-        atLineStart = true;
+        UpdateBrush();
+        separator.ActualThemeVariantChanged += (_, _) => UpdateBrush();
+        return separator;
     }
 
     private static bool IsBlock(string tag)
@@ -358,33 +422,126 @@ internal static class FireflyRichText
             or "blockquote" or "pre";
     }
 
-    private static string? GetSafeLink(string attributes)
+    private static Dictionary<string, string> GetStyles(string attributes)
     {
-        var value = GetAttribute(HrefRegex, attributes);
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri))
+        var styles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var declaration in GetAttribute("style", attributes).Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
-            return null;
+            var separator = declaration.IndexOf(':');
+            if (separator <= 0) continue;
+            var name = declaration[..separator].Trim();
+            var value = declaration[(separator + 1)..].Trim();
+            if (value.Length > 0) styles[name] = value;
         }
-
-        return uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-               || uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-               || uri.Scheme.Equals(Uri.UriSchemeMailto, StringComparison.OrdinalIgnoreCase)
-            ? uri.AbsoluteUri
-            : null;
+        return styles;
     }
 
-    private static Control? CreateImage(string attributes, string? link)
+    private static TextStyle ApplyStyles(TextStyle style, Dictionary<string, string> styles)
     {
-        var source = GetAttribute(SrcRegex, attributes);
-        if (!TryGetSafeImageSource(source, out var imageSource))
+        foreach (var (name, value) in styles)
         {
-            return null;
+            switch (name.ToLowerInvariant())
+            {
+                case "font-size":
+                    var inheritedSize = style.FontSize > 0 ? style.FontSize : DefaultFontSize;
+                    if (TryGetLength(value, inheritedSize, out var size))
+                        style = style with { FontSize = Math.Clamp(size, MinFontSize, MaxFontSize) };
+                    break;
+                case "font-weight":
+                    var weight = value.ToLowerInvariant() switch
+                    {
+                        "normal" => 400,
+                        "bold" => 700,
+                        "bolder" => Math.Min((int)style.Weight + 300, 900),
+                        "lighter" => Math.Max((int)style.Weight - 300, 100),
+                        _ => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+                            ? Math.Clamp(number, 100, 900) : 0,
+                    };
+                    if (weight > 0) style = style with { Weight = (FontWeight)weight };
+                    break;
+                case "font-style":
+                    if (value.Equals("normal", StringComparison.OrdinalIgnoreCase))
+                        style = style with { Italic = false };
+                    else if (value.Equals("italic", StringComparison.OrdinalIgnoreCase)
+                             || value.Equals("oblique", StringComparison.OrdinalIgnoreCase))
+                        style = style with { Italic = true };
+                    break;
+                case "text-decoration":
+                case "text-decoration-line":
+                    var decorations = WhitespaceRegex.Split(value.ToLowerInvariant());
+                    style = style with
+                    {
+                        Underline = decorations.Contains("underline"),
+                        Strikethrough = decorations.Contains("line-through"),
+                    };
+                    break;
+                case "color":
+                    if (Color.TryParse(value, out var color))
+                        style = style with { Foreground = new SolidColorBrush(color) };
+                    break;
+            }
+        }
+        return style;
+    }
+
+    private static bool TryGetLength(string value, double relativeTo, out double length)
+    {
+        length = 0;
+        var match = LengthRegex.Match(value.Trim());
+        if (!match.Success || !double.TryParse(match.Groups[1].Value,
+                NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number)) return false;
+
+        length = match.Groups[2].Value.ToLowerInvariant() switch
+        {
+            "pt" => number * 96 / 72,
+            "em" => number * relativeTo,
+            "rem" => number * DefaultFontSize,
+            "%" => number * relativeTo / 100,
+            _ => number,
+        };
+        return double.IsFinite(length);
+    }
+
+    private static string? GetSafeLink(string attributes, Uri? baseUri)
+    {
+        var uri = ResolveUri(GetAttribute("href", attributes), baseUri);
+        return uri is not null && (uri.Scheme == Uri.UriSchemeHttps
+                                   || uri.Scheme == Uri.UriSchemeHttp
+                                   || uri.Scheme == Uri.UriSchemeMailto)
+            ? uri.AbsoluteUri : null;
+    }
+
+    private static Uri? ResolveUri(string value, Uri? baseUri)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        // Resolve against the origin first: .NET can otherwise interpret /path
+        // and //host/path as absolute file URIs instead of web-relative URLs.
+        if (baseUri?.IsAbsoluteUri == true && baseUri.Scheme is "https" or "http"
+            && Uri.TryCreate(baseUri, value, out var resolved)) return resolved;
+        return Uri.TryCreate(value, UriKind.Absolute, out var uri) ? uri : null;
+    }
+
+    private static Control CreateImage(string attributes, string? link, Uri? baseUri, double availableWidth)
+    {
+        var source = GetAttribute("src", attributes);
+        var alt = GetAttribute("alt", attributes);
+        var maxWidth = Math.Min(300, availableWidth);
+        if (!TryGetSafeImageSource(source, baseUri, out var imageSource))
+        {
+            return new TextBlock
+            {
+                Text = alt.IsNotEmpty() ? alt : "图片无法显示",
+                MaxWidth = maxWidth,
+                FontStyle = FontStyle.Italic,
+                TextWrapping = TextWrapping.Wrap,
+            };
         }
 
-        var alt = GetAttribute(AltRegex, attributes);
         var placeholder = new TextBlock
         {
             Text = alt.IsNotEmpty() ? alt : "图片加载中…",
+            MaxWidth = maxWidth,
             FontStyle = FontStyle.Italic,
             Foreground = Brushes.Gray,
             TextWrapping = TextWrapping.Wrap,
@@ -392,13 +549,23 @@ internal static class FireflyRichText
         var image = new Image
         {
             IsVisible = false,
-            MaxWidth = 300,
+            MaxWidth = maxWidth,
             MaxHeight = 220,
             Stretch = Stretch.Uniform,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
         };
+        var styles = GetStyles(attributes);
+        ApplyImageDimension(image, "width", attributes, styles, maxWidth);
+        ApplyImageDimension(image, "height", attributes, styles, 220);
+        if (alt.IsNotEmpty())
+        {
+            Avalonia.Automation.AutomationProperties.SetName(image, alt);
+            ToolTip.SetTip(image, alt);
+        }
         var panel = new StackPanel
         {
-            MaxWidth = 300,
+            MaxWidth = maxWidth,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
             Children =
             {
                 placeholder,
@@ -415,6 +582,9 @@ internal static class FireflyRichText
 
         var linkedImage = new Button
         {
+            MinWidth = 0,
+            MinHeight = 0,
+            MaxWidth = maxWidth,
             Padding = new Thickness(0),
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
@@ -423,6 +593,17 @@ internal static class FireflyRichText
         ToolTip.SetTip(linkedImage, link);
         linkedImage.Click += (_, _) => ProcUtils.ProcessStart(link);
         return linkedImage;
+    }
+
+    private static void ApplyImageDimension(
+        Image image, string name, string attributes, Dictionary<string, string> styles, double maximum)
+    {
+        var value = styles.GetValueOrDefault(name, GetAttribute(name, attributes));
+        if (!TryGetLength(value, maximum, out var length) || length <= 0) return;
+        // Treat dimensions as bounds so a narrow list column can still shrink
+        // the image without distortion or overflowing a wide list marker.
+        if (name == "width") image.MaxWidth = Math.Min(length, maximum);
+        else image.MaxHeight = Math.Min(length, maximum);
     }
 
     private static async Task LoadImageAsync(
@@ -506,7 +687,7 @@ internal static class FireflyRichText
             : throw new InvalidDataException("The embedded image is too large.");
     }
 
-    private static bool TryGetSafeImageSource(string value, out string? source)
+    private static bool TryGetSafeImageSource(string value, Uri? baseUri, out string? source)
     {
         source = null;
         if (DataImageRegex.IsMatch(value))
@@ -514,8 +695,8 @@ internal static class FireflyRichText
             source = value;
             return true;
         }
-        if (Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            && uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        var uri = ResolveUri(value, baseUri);
+        if (uri?.Scheme == Uri.UriSchemeHttps)
         {
             source = uri.AbsoluteUri;
             return true;
@@ -523,10 +704,13 @@ internal static class FireflyRichText
         return false;
     }
 
-    private static string GetAttribute(Regex expression, string attributes)
+    private static string GetAttribute(string name, string attributes)
     {
-        var match = expression.Match(attributes);
-        var value = match.Groups.Cast<Group>().Skip(1).FirstOrDefault(group => group.Success)?.Value;
-        return WebUtility.HtmlDecode(value).TrimEx();
+        foreach (Match match in AttributeRegex.Matches(attributes))
+        {
+            if (match.Groups["name"].Value.Equals(name, StringComparison.OrdinalIgnoreCase))
+                return WebUtility.HtmlDecode(match.Groups["value"].Value).Trim();
+        }
+        return string.Empty;
     }
 }

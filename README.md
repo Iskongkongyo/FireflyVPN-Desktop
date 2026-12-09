@@ -6,8 +6,6 @@
 [![Telegram](https://img.shields.io/badge/Telegram-频道-26A5E4?logo=telegram&logoColor=white)](https://t.me/+N3h80bmqvVMwYzll)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
-![预览](./preview.png)
-
 ## 功能特点
 
 - 支持 sing-box、Xray、Mihomo 等代理核心
@@ -25,24 +23,9 @@
 > [!TIP]
 > 使用代理服务前，请确认当地法律法规、网络服务条款及所在组织的网络管理要求。
 
-## 后端与 Crypto V2
+## 开发与打包
 
-后端位于 [backend](./backend/)，客户端使用纯匿名设备身份，不提供邮箱或密码登录。
-
-核心流程：
-
-1. 从 GET /api/v2/bootstrap 获取公告、更新、公开设置及加密协议版本。
-2. 首次安装生成设备 ID 与 P-256 密钥对，并通过 POST /api/v2/devices/enroll 注册。
-3. 携带 Device Token 获取 /api/v2/subscriptions 安全目录。
-4. 使用一次性 Challenge 获取 Crypto V2 加密正文，在本机完成解密与完整性校验。
-5. VPN 会话结束后幂等上报流量；失败报告保留在本地，后续自动重试。
-
-客户端只接受 P256-HKDF-SHA256-A256GCM，不会降级到旧版订阅加密。设备凭据和安全订阅请求均限制在配置的 Worker 同源地址。
-
-后端开发、部署和完整接口说明：
-
-- [Worker部署说明](./backend/worker/README.md)、[Nodejs部署说明](./backend/nodejs/README.md)
-- [Worker部署API 契约](./backend/worker/API.md)、[Nodejs部署API 契约](./backend/nodejs/API.md)
+后端部署参见 [Node.js](./backend/nodejs/DEPLOY_NODE.md) 或 [Cloudflare Worker](./backend/worker/README.md)。客户端打包参见 [Windows 打包说明](./installer/README.md)。
 
 ## 社区
 

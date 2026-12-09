@@ -14,9 +14,13 @@ public partial class CheckUpdateViewModel : MyReactiveObject
     public ReactiveCommand<RxVoid, RxVoid> CheckOnlyCmd { get; }
     public ReactiveCommand<RxVoid, RxVoid> CheckFireflyUpdateCmd { get; }
 
+    [Reactive]
+    public partial bool EnableCheckPreReleaseUpdate { get; set; }
+
     public CheckUpdateViewModel()
     {
         _config = AppManager.Instance.Config;
+        EnableCheckPreReleaseUpdate = _config.CheckUpdateItem.CheckPreReleaseUpdate;
 
         CheckUpdateCmd = ReactiveCommand.CreateFromTask(CheckUpdate);
         CheckUpdateCmd.ThrownExceptions.Subscribe(ex =>
@@ -90,6 +94,7 @@ public partial class CheckUpdateViewModel : MyReactiveObject
 
     private async Task SaveSelectedCoreTypes()
     {
+        _config.CheckUpdateItem.CheckPreReleaseUpdate = EnableCheckPreReleaseUpdate;
         _config.CheckUpdateItem.SelectedCoreTypes =
             CheckUpdateModels.Where(t => t.IsSelected == true)
                             .Select(t => t.CoreTypeForStorage)
@@ -146,7 +151,8 @@ public partial class CheckUpdateViewModel : MyReactiveObject
             }
 
             var updateService = new UpdateService(_config, async (success, msg) => await Task.CompletedTask);
-            var result = await updateService.CheckHasUpdateOnly(item.CoreType.Value, false);
+            var result = await updateService.CheckHasUpdateOnly(
+                item.CoreType.Value, _config.CheckUpdateItem.CheckPreReleaseUpdate);
             if (result.Success && result.Version != null)
             {
                 await UpdateView(item.CoreType, string.Format(ResUI.MsgCheckUpdateHasNewVersion, item.CoreType, result.Version));
@@ -192,15 +198,11 @@ public partial class CheckUpdateViewModel : MyReactiveObject
                     await UpdateView(_v2rayN, ResUI.MsgNotSupport);
                     continue;
                 }
-                await CheckUpdateN(false);
-            }
-            else if (item.CoreType == ECoreType.Xray)
-            {
-                await CheckUpdateCore(item, false);
+                await CheckUpdateN(_config.CheckUpdateItem.CheckPreReleaseUpdate);
             }
             else if (item.CoreType.HasValue)
             {
-                await CheckUpdateCore(item, false);
+                await CheckUpdateCore(item, _config.CheckUpdateItem.CheckPreReleaseUpdate);
             }
         }
 

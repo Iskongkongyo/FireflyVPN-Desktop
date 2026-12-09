@@ -83,7 +83,7 @@ public class FireflyWorkerService
         var configChanged = apiUrlChanged
             | subscriptionSync.CatalogUpdate.StateChanged
             | ApplyNotice(config, bootstrap.Notice, out var notice);
-        var appUpdate = SelectEligibleUpdate(bootstrap.PcAppUpdate ?? bootstrap.AppUpdate);
+        var appUpdate = SelectDesktopUpdate(bootstrap);
 
         if (configChanged && await ConfigHandler.SaveConfig(config) != 0)
         {
@@ -109,7 +109,7 @@ public class FireflyWorkerService
             : Global.FireflyClientApiUrl;
         var bootstrap = await GetBootstrapAsync(GetApiBaseUri(configuredUrl), useProxy);
         ValidateBootstrap(bootstrap);
-        return SelectEligibleUpdate(bootstrap.PcAppUpdate ?? bootstrap.AppUpdate);
+        return SelectDesktopUpdate(bootstrap);
     }
 
     /// <summary>
@@ -486,6 +486,7 @@ public class FireflyWorkerService
         var sourceIds = new HashSet<string>(StringComparer.Ordinal);
         var syncedIds = new List<string>();
         var syncedSources = new List<FireflySubscription>();
+        var syncedItems = new List<SubItem>();
 
         foreach (var source in subscriptions)
         {
@@ -531,18 +532,78 @@ public class FireflyWorkerService
             }
             syncedIds.Add(subItem.Id);
             syncedSources.Add(source);
+            syncedItems.Add(subItem);
         }
 
-        foreach (var item in FindObsoleteManagedSubscriptions(existingItems, sourceIds))
+        foreach (var item in FindObsoleteManagedSubscriptions(existingItems, sourceIds).ToList())
         {
             // The Worker catalog is authoritative for managed groups. Removing
             // the local subscription also removes its stale imported nodes and
             // repairs SubIndexId when the deleted group was selected.
             await ConfigHandler.DeleteSubItem(config, item.Id);
+            existingItems.Remove(item);
+        }
+
+        var sortUpdates = ReconcileSubscriptionOrder(existingItems, syncedItems);
+        if (sortUpdates.Count > 0
+            && await SQLiteHelper.Instance.UpdateAllAsync(sortUpdates) != sortUpdates.Count)
+        {
+            throw new InvalidOperationException("Failed to save Firefly subscription order.");
         }
 
         var catalogUpdate = TrackSubscriptionCatalog(config.ConstItem, syncedSources);
         return new FireflySubscriptionSyncResult(syncedIds, catalogUpdate);
+    }
+
+    internal static List<SubItem> ReconcileSubscriptionOrder(
+        IEnumerable<SubItem> existingItems,
+        IReadOnlyList<SubItem> syncedItems)
+    {
+        var orderedItems = existingItems.OrderBy(item => item.Sort).ToList();
+        var presentIds = orderedItems.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+        if (syncedItems.All(item => presentIds.Contains(item.Id)))
+        {
+            // Later refreshes, including API reorders, keep the user's saved order.
+            return [];
+        }
+
+        SubItem? previous = null;
+        for (var index = 0; index < syncedItems.Count; index++)
+        {
+            var item = syncedItems[index];
+            if (presentIds.Add(item.Id))
+            {
+                int insertIndex;
+                if (previous is not null)
+                {
+                    // Newly inserted predecessors also anchor consecutive new groups.
+                    insertIndex = orderedItems.FindIndex(candidate => candidate.Id == previous.Id) + 1;
+                }
+                else
+                {
+                    var next = syncedItems.Skip(index + 1)
+                        .FirstOrDefault(candidate => presentIds.Contains(candidate.Id));
+                    insertIndex = next is null
+                        ? orderedItems.Count
+                        : orderedItems.FindIndex(candidate => candidate.Id == next.Id);
+                }
+                orderedItems.Insert(insertIndex, item);
+            }
+            previous = item;
+        }
+
+        var updates = new List<SubItem>();
+        for (var index = 0; index < orderedItems.Count; index++)
+        {
+            var item = orderedItems[index];
+            var sort = index + 1;
+            if (item.Sort != sort)
+            {
+                item.Sort = sort;
+                updates.Add(item);
+            }
+        }
+        return updates;
     }
 
     internal static FireflySubscriptionCatalogUpdate TrackSubscriptionCatalog(
@@ -638,7 +699,7 @@ public class FireflyWorkerService
         return new FireflySyncResult(
             false,
             [],
-            SelectEligibleUpdate(bootstrap.PcAppUpdate ?? bootstrap.AppUpdate),
+            SelectDesktopUpdate(bootstrap),
             notice,
             true,
             true);
@@ -694,6 +755,13 @@ public class FireflyWorkerService
             return true;
         }
         return false;
+    }
+
+    internal static FireflyAppUpdate? SelectDesktopUpdate(FireflyBootstrap bootstrap)
+    {
+        // appUpdate belongs to mobile clients. A missing or null pcAppUpdate
+        // disables desktop updates and must never fall back to a mobile release.
+        return SelectEligibleUpdate(bootstrap.PcAppUpdate);
     }
 
     internal static FireflyAppUpdate? SelectEligibleUpdate(FireflyAppUpdate? update)
@@ -787,8 +855,7 @@ public sealed class FireflyBootstrap
     public FireflyCryptoDescriptor? Crypto { get; set; }
     public FireflyNotice? Notice { get; set; }
     public FireflyAppUpdate? PcAppUpdate { get; set; }
-    // Kept for compatibility with Worker deployments that still expose the
-    // former shared update field.
+    // Mobile update metadata; desktop update checks must use PcAppUpdate only.
     public FireflyAppUpdate? AppUpdate { get; set; }
     public FireflySettings? Settings { get; set; }
     public string GeneratedAt { get; set; } = string.Empty;

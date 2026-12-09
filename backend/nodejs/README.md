@@ -1,6 +1,6 @@
 # Firefly VPN Backend
 
-> 本项目运行于 Node.js 20+，完整 Debian/Ubuntu 部署步骤见 [`DEPLOY_NODE.md`](./DEPLOY_NODE.md)。
+> 本项目运行于 Node.js 22+，完整 Debian/Ubuntu 部署与 Cloudflare 数据迁移步骤见 [`DEPLOY_NODE.md`](./DEPLOY_NODE.md)。
 
 FireflyVPN 的 TypeScript/Hono 后端，使用本地 SQLite 持久化业务与键值数据，并将 Crypto V2 协议隔离在独立安全模块中。
 
@@ -23,16 +23,19 @@ FireflyVPN 的 TypeScript/Hono 后端，使用本地 SQLite 持久化业务与�
 
 ## 本地开发
 
-要求 Node.js 20 或更高版本。
+管理台的公告和更新说明支持 HTML 快捷输入，以及移动端与 PC 端预览。
+
+要求 Node.js 22 或更高版本（`better-sqlite3` 13 的运行要求）。
 
 ```bash
-npm install
+npm ci
 npm run typecheck
 npm test
 npm run build
 cp .env.example .env
-npm run dev
 ```
+
+填写 `.env` 中的 `ADMIN_ROUTE` 与 `ADMIN_TOKEN`，再执行 `npm run dev`。
 
 默认监听 `http://127.0.0.1:3000`（以 `.env` 为准）。可访问：
 
@@ -265,7 +268,7 @@ python scripts/update_subscription.py node2 --external-url "https://example.com/
 python scripts/update_subscription.py node2 --managed-only --managed-file .\subscription.txt
 ```
 
-默认会在写入前显示不含正文和敏感 URL 参数的摘要，并要求输入 `yes`。自动化场景可传入 `--yes`。可通过 `--base-url` 指向其他部署，默认使用 `https://ly.202132.xyz`。
+默认会在写入前显示不含正文和敏感 URL 参数的摘要，并要求输入 `yes`。自动化场景可传入 `--yes`。通过 `--base-url` 或 `FIREFLY_BASE_URL` 指定后端地址。
 
 ## Crypto V2 对接
 
@@ -320,6 +323,8 @@ X-Firefly-Device-ID: <device-id>
 
 服务端只使用认证上下文中的 account/device 归属，忽略客户端额外提交的身份字段。同一 deviceId + sessionId 只累计一次，重复请求返回 `duplicate: true`。日/月统计统一使用 `Asia/Shanghai`。
 
+去重记录和日/月统计使用同一个原子批次提交，执行失败时全部回滚，可用同一 `sessionId` 重试。流量入库每次只调用一个数据库批次，重复会话不写入统计；无需客户端适配或额外数据库迁移。
+
 ## 客户端接入顺序
 
 1. 请求 `/api/v2/bootstrap` 并确认版本与算法。
@@ -342,3 +347,5 @@ X-Firefly-Device-ID: <device-id>
 Node 进程每小时清理过期 Challenge 与 SQLite 限流窗口，并检查已启用健康监测的外源。设备活跃时间每 15 分钟至多更新一次，流量上报不会重复更新该字段。高频临时表使用 `WITHOUT ROWID`，并以较低的写入成本保留原子防重放与幂等约束。始终跳过邮箱、注册资料和密码相关账号功能。数据库结构只通过 `database/migrations` 变更并在启动时自动应用。
 
 完整接口约定见 [`API.md`](./API.md)。
+
+通知和 PC 更新说明的 HTML 格式与布局参数见[桌面客户端预览规范](../CLIENT-HTML-PREVIEW.md)。
